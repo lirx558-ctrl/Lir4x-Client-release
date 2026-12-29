@@ -55,6 +55,7 @@ public final class Hud {
         add(Module.SCOREBOARD_POSITION, 0, 0, 90, 90);
         add(Module.TEAM_INFO, 150, 210, 170, 40);
         add(Module.COUNTERS, 70, 124, 40, 108);
+        add(Module.ATTACK_BAR, 0, 0, 32, 5);
     }
 
     private static final long STARTED = System.currentTimeMillis();
@@ -111,6 +112,7 @@ public final class Hud {
     public static int x(Element e) {
         int[] p = Config.INSTANCE.positions.get(e.module().name());
         if (p != null) return p[0];
+        if (e.module() == Module.ATTACK_BAR) return MinecraftClient.getInstance().getWindow().getScaledWidth() / 2 - e.w() / 2;
         // the scoreboard sits on the right edge
         return e.module() == Module.SCOREBOARD_POSITION ? MinecraftClient.getInstance().getWindow().getScaledWidth() - e.w() - 2 : e.x();
     }
@@ -118,6 +120,7 @@ public final class Hud {
     public static int y(Element e) {
         int[] p = Config.INSTANCE.positions.get(e.module().name());
         if (p != null) return p[1];
+        if (e.module() == Module.ATTACK_BAR) return MinecraftClient.getInstance().getWindow().getScaledHeight() / 2 + 10;
         return e.module() == Module.SCOREBOARD_POSITION ? MinecraftClient.getInstance().getWindow().getScaledHeight() / 2 - e.h() / 2 : e.y();
     }
 
@@ -132,7 +135,7 @@ public final class Hud {
             color = color(e.module());
             ctx.getMatrices().pushMatrix();
             ctx.getMatrices().translate(x, y);
-            ctx.getMatrices().scale(s, s);
+            ctx.getMatrices().scale(s * stretchX(e), s * stretchY(e));
             ctx.getMatrices().translate(-x, -y);
             draw(ctx, mc, e.module(), x, y);
             ctx.getMatrices().popMatrix();
@@ -298,6 +301,13 @@ public final class Hud {
                     }
                 }
             }
+            case ATTACK_BAR -> {
+                float p = mc.player.getAttackCooldownProgress(0f);
+                if (p >= 1f) return;
+                int a = Math.clamp(Config.INSTANCE.attackBarAlpha, 0, 100) * 255 / 100 << 24;
+                ctx.fill(x, y, x + 32, y + 5, a);
+                ctx.fill(x + 1, y + 1, x + 1 + (int) (30 * p), y + 4, a | (color & 0xFFFFFF));
+            }
             default -> {}
         }
     }
@@ -306,6 +316,14 @@ public final class Hud {
 
     public static float scale(Element e) {
         return Config.INSTANCE.hudScales.getOrDefault(e.module().name(), 1f);
+    }
+
+    public static float stretchX(Element e) {
+        return Config.INSTANCE.hudStretchX.getOrDefault(e.module().name(), 1f);
+    }
+
+    public static float stretchY(Element e) {
+        return Config.INSTANCE.hudStretchY.getOrDefault(e.module().name(), 1f);
     }
 
     private static int color(Module m) {

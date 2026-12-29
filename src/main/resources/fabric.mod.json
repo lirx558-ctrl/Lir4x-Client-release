@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "pvpclient",
   "version": "0.1.0",
-  "name": "Lir Utilits Client",
+  "name": "Lir Client Utilities",
   "description": "HUD and PvP quality of life modules",
   "environment": "client",
   "entrypoints": { "client": ["dev.pvpclient.PvpClient"] },

@@ -3,261 +3,287 @@ package dev.pvpclient;
 import net.minecraft.client.gui.Click;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.widget.TextFieldWidget;
-import net.minecraft.item.Item;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
+import net.minecraft.registry.Registries;
 import net.minecraft.text.Text;
 
-import java.util.ArrayList;
-import java.util.EnumSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Set;
+import java.util.*;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-/** Mod menu: header with tool buttons, category pills, search and a grid of cards. */
+/** One window: categories on the left, modules in the middle, their settings on the right. */
 public class MenuScreen extends Screen {
     private static final String[] TABS = {"Все", "HUD", "PvP", "Вид"};
     private static final Set<Module> PVP = EnumSet.of(Module.TOGGLE_SPRINT, Module.COMBO, Module.REACH,
             Module.COUNTERS, Module.HIT_COLOR, Module.TARGET_ARMOR, Module.ARMOR_WARN, Module.LOW_HP,
             Module.NO_TOTEM, Module.ATTACK_CHARGE, Module.MACE_FALL, Module.AUTO_TEXT, Module.ARMOR_ICON,
             Module.COOLDOWN, Module.EFFECT_ENDING, Module.HIT_SOUND, Module.CRYSTAL_OPT, Module.ANCHOR_OPT,
-            Module.SHIELD_COLOR, Module.TEAMMATES, Module.ARMOR_TINT);
+            Module.SHIELD_COLOR, Module.TEAMMATES, Module.ARMOR_TINT,
+            Module.ATTACK_BAR, Module.SWAP);
     private static final Set<Module> VISUAL = EnumSet.of(Module.ZOOM, Module.FULLBRIGHT, Module.CROSSHAIR,
             Module.ITEM_SIZE, Module.NO_HURTCAM, Module.LOW_FIRE, Module.NO_SCOREBOARD, Module.NO_BOSSBAR,
             Module.NO_RAIN, Module.LOW_HANDS, Module.FREELOOK, Module.BLOCK_OUTLINE, Module.NO_FOG,
             Module.VIEW_MODEL, Module.STRETCH, Module.HIGHLIGHTER, Module.ARMOR_TINT, Module.SHIELD_COLOR,
-            Module.SCOREBOARD_POSITION);
+            Module.SCOREBOARD_POSITION, Module.MACE_COLOR);
 
-    private record Tool(String name, Item icon, Supplier<Screen> open) {}
-    private static final List<Tool> TOOLS = List.of(
-            new Tool("Расставить HUD", Items.ITEM_FRAME, HudEditScreen::new),
-            new Tool("Цвета", Items.ORANGE_DYE, SettingsScreen::new),
-            new Tool("Стиль меню и HUD", Items.PAINTING, StyleScreen::new),
-            new Tool("Меч и растяг", Items.DIAMOND_SWORD, ViewScreen::new),
-            new Tool("Размер предметов", Items.CHEST, ItemScreen::new),
-            new Tool("Мой скин", Items.PLAYER_HEAD, SkinScreen::new),
-            new Tool("Доп. кнопки", Items.LEVER, KeysScreen::new),
-            new Tool("Auto Text", Items.PAPER, AutoTextScreen::new));
+    private static final String[] TOOL_NAMES = {"Расставить HUD", "Цвета", "Стиль", "Меч и растяг",
+            "Предметы", "Гардероб", "Кнопки", "Auto Text"};
+    private static final List<Supplier<Screen>> TOOLS = List.of(HudEditScreen::new, SettingsScreen::new,
+            StyleScreen::new, ViewScreen::new, ItemScreen::new, SkinScreen::new, KeysScreen::new, AutoTextScreen::new);
+    private static final int BG = 0xF00E1016, CARD = 0xFF171A23, HOVER = 0xFF222736, DIM = 0xFF8B91A3;
+    private static final int ROW = 20;
+
+    /** A slider when set != null, otherwise a button. */
+    private record Setting(Supplier<String> label, float min, float max, Supplier<Float> get,
+                           Consumer<Float> set, Runnable click) {}
 
     private static int tab;
+    private static Module selected = Module.FPS;
     private final List<Module> shown = new ArrayList<>();
-    private String query = "";
-    private int scroll;
+    private final List<Setting> settings = new ArrayList<>();
+    private Setting dragging;
+    private int scroll, setScroll;
 
     public MenuScreen() {
-        super(Text.literal("Lir Utilits Client"));
+        super(Text.literal("Lir Client Utilities"));
     }
 
-    // ---- layout
-    private int panelW() {
-        return Math.min(width - 12, 420);
-    }
-
-    private int left() {
-        return (width - panelW()) / 2;
-    }
-
-    private int cols() {
-        return Theme.current().list() ? 1 : Math.clamp((panelW() - 12) / 96, 2, 4);
-    }
-
-    private int cardW() {
-        return (panelW() - 12 - (cols() - 1) * 5) / cols();
-    }
-
-    private int cardH() {
-        return Theme.current().list() ? 22 : 66;
-    }
-
-    private int rows() {
-        return Math.max(1, (height - 60 - 8) / (cardH() + 5));
-    }
-
-    private int cardX(int i) {
-        return left() + 6 + i % cols() * (cardW() + 5);
-    }
-
-    private int cardY(int i) {
-        return 57 + i / cols() * (cardH() + 5);
-    }
+    private int w() { return Math.min(width - 8, 460); }
+    private int h() { return Math.min(height - 8, 280); }
+    private int left() { return (width - w()) / 2; }
+    private int top() { return (height - h()) / 2; }
+    private int listX() { return left() + 88; }
+    private int listW() { return (w() - 96) / 2; }
+    private int setX() { return listX() + listW() + 6; }
+    private int setW() { return left() + w() - 6 - setX(); }
+    private int rows() { return (h() - 30) / ROW; }
 
     @Override
     protected void init() {
-        int searchW = Math.min(120, panelW() - 176);
-        TextFieldWidget search = new TextFieldWidget(textRenderer, left() + panelW() - searchW - 4, 41, searchW - 6, 12, Text.empty());
-        search.setDrawsBackground(false);
-        search.setText(query);
-        search.setPlaceholder(Text.literal("Поиск..."));
-        search.setChangedListener(s -> {
-            query = s;
-            filter();
-        });
-        addDrawableChild(search);
         filter();
+        build();
     }
 
     private void filter() {
         shown.clear();
-        String q = query.toLowerCase(Locale.ROOT).trim();
         for (Module m : Module.values()) {
-            boolean inTab = switch (tab) {
+            boolean in = switch (tab) {
                 case 1 -> Hud.ELEMENTS.containsKey(m);
                 case 2 -> PVP.contains(m);
                 case 3 -> VISUAL.contains(m);
                 default -> true;
             };
-            if (inTab && m.title.toLowerCase(Locale.ROOT).contains(q)) shown.add(m);
+            if (in) shown.add(m);
         }
         scroll = 0;
+    }
+
+    private void slider(String label, float min, float max, Supplier<Float> get, Consumer<Float> set) {
+        settings.add(new Setting(() -> label, min, max, get, set, null));
+    }
+
+    private void button(Supplier<String> label, Runnable run) {
+        settings.add(new Setting(label, 0, 0, null, null, run));
+    }
+
+    private void color(String label, Supplier<Integer> get, Consumer<Integer> set) {
+        button(() -> label + ": " + String.format("%06X", get.get()),
+                () -> client.setScreen(new ColorScreen(this, label, get.get(), set)));
+    }
+
+    private void build() {
+        settings.clear();
+        setScroll = 0;
+        Config c = Config.INSTANCE;
+        Module m = selected;
+        String id = m.name();
+        button(() -> Config.on(m) ? "Включено" : "Выключено", () -> toggle(m));
+        if (Hud.ELEMENTS.containsKey(m)) {
+            if (m != Module.SCOREBOARD_POSITION) {
+                slider("Размер", 0.5f, 3f, () -> c.hudScales.getOrDefault(id, 1f), v -> c.hudScales.put(id, v));
+                slider("Ширина", 0.5f, 3f, () -> c.hudStretchX.getOrDefault(id, 1f), v -> c.hudStretchX.put(id, v));
+                slider("Высота", 0.5f, 3f, () -> c.hudStretchY.getOrDefault(id, 1f), v -> c.hudStretchY.put(id, v));
+                color("Цвет", () -> c.hudColors.getOrDefault(id, c.hudColor), v -> c.hudColors.put(id, v));
+            }
+            button(() -> "Переместить", () -> client.setScreen(new HudEditScreen()));
+        }
+        switch (m) {
+            case ATTACK_BAR -> slider("Непрозрачность %", 10, 100, () -> (float) c.attackBarAlpha, v -> c.attackBarAlpha = Math.round(v));
+            case MACE_COLOR -> button(() -> "Вид: " + MacePacks.NAMES[Math.floorMod(c.maceStyle, 4)], () -> {
+                c.maceStyle = (c.maceStyle + 1) % 4;
+                MacePacks.apply(client);
+            });
+            case SWAP -> {
+                button(() -> "Предмет: " + (c.swapItem.isEmpty() ? "не выбран" : c.swapItem.replace("minecraft:", "")), () -> {});
+                button(() -> "Взять тот, что в руке", () -> {
+                    if (client.player != null && !client.player.getMainHandStack().isEmpty()) {
+                        c.swapItem = Registries.ITEM.getId(client.player.getMainHandStack().getItem()).toString();
+                    }
+                });
+            }
+            case ZOOM -> slider("Зум (меньше=сильнее)", 0.1f, 0.8f, () -> c.zoomFactor, v -> c.zoomFactor = v);
+            case HIT_COLOR -> {
+                color("Цвет удара", () -> c.hitColor, v -> c.hitColor = v);
+                slider("Сила %", 0, 100, () -> (float) c.hitStrength, v -> c.hitStrength = Math.round(v));
+            }
+            case CROSSHAIR -> {
+                color("Цвет прицела", () -> c.crosshairColor, v -> c.crosshairColor = v);
+                slider("Длина", 1, 12, () -> (float) c.crosshairSize, v -> c.crosshairSize = Math.round(v));
+                slider("Зазор", 0, 10, () -> (float) c.crosshairGap, v -> c.crosshairGap = Math.round(v));
+            }
+            case BLOCK_OUTLINE -> color("Обводка", () -> c.outlineColor, v -> c.outlineColor = v);
+            case SHIELD_COLOR -> {
+                color("Щит", () -> c.shieldNormal, v -> c.shieldNormal = v);
+                color("Поднят", () -> c.shieldUp, v -> c.shieldUp = v);
+                color("Сбит", () -> c.shieldBroken, v -> c.shieldBroken = v);
+            }
+            case TEAMMATES -> color("Тиммейт", () -> c.friendColor, v -> c.friendColor = v);
+            case ARMOR_ICON -> slider("Ниже %", 5, 50, () -> (float) c.armorIconPercent, v -> c.armorIconPercent = Math.round(v));
+            case LOW_HP -> slider("Порог HP", 2, 18, () -> (float) c.lowHp, v -> c.lowHp = Math.round(v));
+            case LOW_FIRE -> slider("Огонь ниже", 0, 0.5f, () -> c.fireHeight, v -> c.fireHeight = v);
+            case LOW_HANDS -> slider("Руки ниже", 0, 0.5f, () -> c.handsHeight, v -> c.handsHeight = v);
+            case ARMOR_TINT -> button(() -> "Своя броня: " + (c.tintOwnArmor ? "да" : "нет"), () -> c.tintOwnArmor = !c.tintOwnArmor);
+            case HIGHLIGHTER -> {
+                button(() -> "Предметы и цвета", () -> client.setScreen(new HighlightScreen()));
+                slider("Яркость %", 10, 100, () -> (float) c.highlightAlpha, v -> c.highlightAlpha = Math.round(v));
+                button(() -> "Булава по чарам: " + (c.highlightMace ? "да" : "нет"), () -> c.highlightMace = !c.highlightMace);
+            }
+            case VIEW_MODEL, STRETCH -> button(() -> "Ползунки", () -> client.setScreen(new ViewScreen()));
+            case ITEM_SIZE -> button(() -> "Выбрать предметы", () -> client.setScreen(new ItemScreen()));
+            case AUTO_TEXT -> button(() -> "Сообщения", () -> client.setScreen(new AutoTextScreen()));
+            default -> {}
+        }
+    }
+
+    private void toggle(Module m) {
+        Config.toggle(m);
+        if (m == Module.MACE_COLOR) MacePacks.apply(client);
     }
 
     private static boolean inside(double mx, double my, int x, int y, int w, int h) {
         return mx >= x && mx < x + w && my >= y && my < y + h;
     }
 
-    private void centered(DrawContext ctx, String s, int cx, int y, int color) {
-        ctx.drawText(textRenderer, s, cx - textRenderer.getWidth(s) / 2, y, color, false);
+    private void label(DrawContext ctx, String s, int x, int y, int max, int color) {
+        ctx.drawText(textRenderer, textRenderer.trimToWidth(s, max), x, y, color, false);
     }
 
     @Override
-    public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
-        Theme theme = Theme.current();
-        int x0 = left(), w0 = panelW(), accent = Theme.accentColor();
-
-        // header: red title pill, square tool buttons, close button
-        Theme.round(ctx, x0, 6, 70, 22, accent);
-        centered(ctx, "LIR MENU", x0 + 35, 13, 0xFFFFFFFF);
-        String hint = null;
-        for (int i = 0; i < TOOLS.size(); i++) {
-            int x = x0 + 74 + i * 24;
-            boolean hover = inside(mouseX, mouseY, x, 6, 22, 22);
-            Theme.round(ctx, x, 6, 22, 22, hover ? theme.hover() : theme.card());
-            ctx.drawItem(new ItemStack(TOOLS.get(i).icon()), x + 3, 9);
-            if (hover) hint = TOOLS.get(i).name();
-        }
-        Theme.round(ctx, x0 + w0 - 22, 6, 22, 22, theme.card());
-        centered(ctx, "X", x0 + w0 - 11, 13, accent);
-
-        // body
-        Theme.round(ctx, x0, 32, w0, height - 36, theme.panel());
+    public void render(DrawContext ctx, int mx, int my, float delta) {
+        super.render(ctx, mx, my, delta);
+        int x = left(), y = top(), accent = Theme.accentColor();
+        Theme.round(ctx, x, y, w(), h(), BG);
+        label(ctx, "LIR", x + 10, y + 9, 60, accent);
+        label(ctx, "Client Utilities", x + 30, y + 9, 120, 0xFFFFFFFF);
+        label(ctx, "✕", x + w() - 14, y + 9, 10, DIM);
         for (int i = 0; i < TABS.length; i++) {
-            int x = x0 + 6 + i * 40;
-            Theme.round(ctx, x, 37, 37, 16, tab == i ? accent : theme.card());
-            centered(ctx, TABS[i], x + 18, 41, 0xFFFFFFFF);
+            int ty = y + 26 + i * 17;
+            if (tab == i) Theme.round(ctx, x + 6, ty, 76, 15, accent);
+            label(ctx, TABS[i], x + 12, ty + 4, 68, tab == i ? 0xFFFFFFFF : DIM);
         }
-        int searchW = Math.min(120, w0 - 176);
-        Theme.round(ctx, x0 + w0 - searchW - 8, 37, searchW + 2, 16, theme.card());
-
-        for (int i = 0; i < cols() * rows() && scroll * cols() + i < shown.size(); i++) {
-            Module m = shown.get(scroll * cols() + i);
-            int x = cardX(i), y = cardY(i), w = cardW(), h = cardH();
-            boolean on = Config.on(m);
-            Theme.round(ctx, x, y, w, h, inside(mouseX, mouseY, x, y, w, h) ? theme.hover() : theme.card());
-            int titleColor = on ? 0xFFFFFFFF : 0xFF8A8A8A;
-            if (theme.list()) {
-                ctx.drawItem(new ItemStack(icon(m)), x + 4, y + 3);
-                ctx.drawText(textRenderer, m.title, x + 26, y + 7, titleColor, false);
-                Theme.toggle(ctx, x + w - 30, y + 5, on);
-                continue;
+        for (int i = 0; i < TOOL_NAMES.length; i++) {
+            int ty = y + 100 + i * toolStep();
+            label(ctx, TOOL_NAMES[i], x + 10, ty, 74, inside(mx, my, x + 6, ty - 2, 76, toolStep()) ? accent : DIM);
+        }
+        for (int i = 0; i < rows() && scroll + i < shown.size(); i++) {
+            Module m = shown.get(scroll + i);
+            int ry = y + 26 + i * ROW;
+            boolean hover = inside(mx, my, listX(), ry, listW(), ROW - 2);
+            Theme.round(ctx, listX(), ry, listW(), ROW - 2, m == selected || hover ? HOVER : CARD);
+            if (m == selected) ctx.fill(listX(), ry + 3, listX() + 2, ry + ROW - 5, accent);
+            label(ctx, m.title, listX() + 7, ry + 5, listW() - 38, Config.on(m) ? 0xFFFFFFFF : DIM);
+            Theme.toggle(ctx, listX() + listW() - 28, ry + 3, Config.on(m));
+        }
+        label(ctx, selected.title, setX(), y + 9, setW() - 20, 0xFFFFFFFF);
+        for (int i = 0; i < rows() && setScroll + i < settings.size(); i++) {
+            Setting s = settings.get(setScroll + i);
+            int ry = y + 26 + i * ROW;
+            Theme.round(ctx, setX(), ry, setW(), ROW - 2, inside(mx, my, setX(), ry, setW(), ROW - 2) ? HOVER : CARD);
+            String text = s.label().get();
+            if (s.set() != null) {
+                float v = s.get().get();
+                int fill = (int) (Math.clamp((v - s.min()) / (s.max() - s.min()), 0f, 1f) * (setW() - 8));
+                ctx.fill(setX() + 4, ry + 14, setX() + setW() - 4, ry + 16, 0xFF343A4D);
+                ctx.fill(setX() + 4, ry + 14, setX() + 4 + fill, ry + 16, accent);
+                text += ": " + Math.round(v * 100) / 100f;
             }
-            String title = textRenderer.getWidth(m.title) > w - 10
-                    ? textRenderer.trimToWidth(m.title, w - 16) + ".." : m.title;
-            ctx.drawText(textRenderer, title, x + 6, y + 6, titleColor, false);
-            // big icon in the middle
-            ctx.getMatrices().pushMatrix();
-            ctx.getMatrices().translate(x + w / 2f - 12, y + 18);
-            ctx.getMatrices().scale(1.5f, 1.5f);
-            ctx.drawItem(new ItemStack(icon(m)), 0, 0);
-            ctx.getMatrices().popMatrix();
-            // gear and state button
-            Theme.round(ctx, x + 5, y + h - 19, 14, 14, 0xFF26282D);
-            centered(ctx, "⚙", x + 12, y + h - 16, 0xFFFFFFFF);
-            Theme.round(ctx, x + 22, y + h - 19, w - 27, 14, on ? theme.on() : theme.off());
-            centered(ctx, on ? "Включено" : "Выключено", x + 22 + (w - 27) / 2, y + h - 16,
-                    on ? theme.onText() : 0xFFAAAAAA);
+            label(ctx, text, setX() + 6, ry + 4, setW() - 10, 0xFFFFFFFF);
         }
-        super.render(ctx, mouseX, mouseY, delta);
-        if (hint != null) {
-            int w = textRenderer.getWidth(hint) + 8;
-            Theme.round(ctx, mouseX + 6, mouseY + 6, w, 14, 0xF0000000);
-            ctx.drawText(textRenderer, hint, mouseX + 10, mouseY + 9, 0xFFFFFFFF, false);
-        }
+    }
+
+    private int toolStep() {
+        return Math.min(16, (h() - 104) / TOOL_NAMES.length);
+    }
+
+    private void drag(double mx) {
+        float t = (float) Math.clamp((mx - setX() - 4) / (setW() - 8), 0, 1);
+        dragging.set().accept(Math.round((dragging.min() + t * (dragging.max() - dragging.min())) * 100) / 100f);
     }
 
     @Override
     public boolean mouseClicked(Click click, boolean doubled) {
         double mx = click.x(), my = click.y();
-        int x0 = left(), w0 = panelW();
-        if (inside(mx, my, x0 + w0 - 22, 6, 22, 22)) {
+        int x = left(), y = top();
+        if (inside(mx, my, x + w() - 20, y + 4, 18, 18)) {
             close();
             return true;
         }
-        for (int i = 0; i < TOOLS.size(); i++) {
-            if (inside(mx, my, x0 + 74 + i * 24, 6, 22, 22)) {
-                client.setScreen(TOOLS.get(i).open().get());
-                return true;
-            }
-        }
         for (int i = 0; i < TABS.length; i++) {
-            if (inside(mx, my, x0 + 6 + i * 40, 37, 37, 16)) {
+            if (inside(mx, my, x + 6, y + 26 + i * 17, 76, 15)) {
                 tab = i;
                 filter();
                 return true;
             }
         }
-        for (int i = 0; i < cols() * rows() && scroll * cols() + i < shown.size(); i++) {
-            int x = cardX(i), y = cardY(i);
-            if (!inside(mx, my, x, y, cardW(), cardH())) continue;
-            Module module = shown.get(scroll * cols() + i);
-            boolean gear = !Theme.current().list() && inside(mx, my, x + 5, y + cardH() - 19, 14, 14);
-            if (click.button() == 1 || gear) client.setScreen(new ModuleScreen(module));
-            else Config.toggle(module);
-            return true;
+        for (int i = 0; i < TOOL_NAMES.length; i++) {
+            if (inside(mx, my, x + 6, y + 98 + i * toolStep(), 76, toolStep())) {
+                client.setScreen(TOOLS.get(i).get());
+                return true;
+            }
+        }
+        for (int i = 0; i < rows(); i++) {
+            int ry = y + 26 + i * ROW;
+            if (scroll + i < shown.size() && inside(mx, my, listX(), ry, listW(), ROW - 2)) {
+                Module m = shown.get(scroll + i);
+                if (mx >= listX() + listW() - 30) toggle(m);
+                selected = m;
+                build();
+                return true;
+            }
+            if (setScroll + i < settings.size() && inside(mx, my, setX(), ry, setW(), ROW - 2)) {
+                Setting s = settings.get(setScroll + i);
+                if (s.set() != null) {
+                    dragging = s;
+                    drag(mx);
+                } else {
+                    s.click().run();
+                    Config.save();
+                }
+                return true;
+            }
         }
         return super.mouseClicked(click, doubled);
     }
 
     @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double horizontal, double vertical) {
-        int max = Math.max(0, (shown.size() + cols() - 1) / cols() - rows());
-        scroll = Math.clamp(scroll - (int) Math.signum(vertical), 0, max);
+    public boolean mouseDragged(Click click, double dx, double dy) {
+        if (dragging == null) return super.mouseDragged(click, dx, dy);
+        drag(click.x());
         return true;
     }
 
-    private static Item icon(Module m) {
-        return switch (m) {
-            case FPS, MEMORY -> Items.REDSTONE;
-            case CLOCK, SESSION, DAY -> Items.CLOCK;
-            case COORDS, DIRECTION -> Items.COMPASS;
-            case SPEED, TOGGLE_SPRINT -> Items.FEATHER;
-            case ARMOR, TARGET_ARMOR, ARMOR_WARN -> Items.DIAMOND_CHESTPLATE;
-            case ARMOR_TINT -> Items.NETHERITE_CHESTPLATE;
-            case ARMOR_ICON -> Items.BARRIER;
-            case EFFECTS -> Items.POTION;
-            case EFFECT_ENDING -> Items.GLASS_BOTTLE;
-            case ZOOM, FREELOOK -> Items.SPYGLASS;
-            case FULLBRIGHT, LIGHT -> Items.TORCH;
-            case CPS, KEYSTROKES, COMBO, REACH, ATTACK_CHARGE, HIT_COLOR -> Items.DIAMOND_SWORD;
-            case HIT_SOUND -> Items.NOTE_BLOCK;
-            case MACE_FALL -> Items.MACE;
-            case VIEW_MODEL -> Items.NETHERITE_SWORD;
-            case STRETCH -> Items.PAINTING;
-            case HIGHLIGHTER -> Items.YELLOW_DYE;
-            case COOLDOWN, SHIELD_COLOR -> Items.SHIELD;
-            case CRYSTAL_OPT -> Items.END_CRYSTAL;
-            case ANCHOR_OPT -> Items.RESPAWN_ANCHOR;
-            case TEAMMATES, TEAM_INFO -> Items.PLAYER_HEAD;
-            case NO_TOTEM -> Items.TOTEM_OF_UNDYING;
-            case LOW_HP -> Items.GOLDEN_APPLE;
-            case LOW_FIRE -> Items.FLINT_AND_STEEL;
-            case NO_RAIN, NO_FOG -> Items.WATER_BUCKET;
-            case BLOCK_INFO, BLOCK_OUTLINE -> Items.GRASS_BLOCK;
-            case SCOREBOARD_POSITION, NO_SCOREBOARD -> Items.OAK_SIGN;
-            case AUTO_TEXT, SERVER, PING -> Items.PAPER;
-            default -> Items.NETHER_STAR;
-        };
+    @Override
+    public boolean mouseReleased(Click click) {
+        if (dragging != null) Config.save();
+        dragging = null;
+        return super.mouseReleased(click);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mx, double my, double horizontal, double vertical) {
+        int step = -(int) Math.signum(vertical);
+        if (mx >= setX()) setScroll = Math.clamp(setScroll + step, 0, Math.max(0, settings.size() - rows()));
+        else scroll = Math.clamp(scroll + step, 0, Math.max(0, shown.size() - rows()));
+        return true;
     }
 
     @Override

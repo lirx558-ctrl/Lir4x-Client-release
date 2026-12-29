@@ -37,11 +37,11 @@ public class HudEditScreen extends Screen {
     }
 
     private static int w(Hud.Element e) {
-        return Math.round(e.w() * Hud.scale(e));
+        return Math.round(e.w() * Hud.scale(e) * Hud.stretchX(e));
     }
 
     private static int h(Hud.Element e) {
-        return Math.round(e.h() * Hud.scale(e));
+        return Math.round(e.h() * Hud.scale(e) * Hud.stretchY(e));
     }
 
     private Hud.Element at(double mx, double my) {

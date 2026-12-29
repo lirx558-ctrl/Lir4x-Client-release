@@ -57,7 +57,10 @@ public enum Module {
     ANCHOR_OPT("Anchor Optimizer", false),
     SHIELD_COLOR("Цвет щита", true),
     TEAMMATES("Тиммейты", true),
-    TEAM_INFO("Запасы тиммейтов", true);
+    TEAM_INFO("Запасы тиммейтов", true),
+    ATTACK_BAR("Полоска кд удара", true),
+    SWAP("Свап-утилита (V)", false),
+    MACE_COLOR("Цветные булавы", true);
 
     public final String title;
     public final boolean byDefault;

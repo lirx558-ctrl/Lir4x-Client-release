@@ -25,8 +25,9 @@ public final class Skins {
     public static List<String> files() {
         try {
             Files.createDirectories(FOLDER);
-            try (Stream<Path> files = Files.list(FOLDER)) {
-                return files.map(p -> p.getFileName().toString())
+            try (Stream<Path> files = Files.walk(FOLDER, 2)) {
+                return files.filter(Files::isRegularFile)
+                        .map(p -> FOLDER.relativize(p).toString().replace('\\', '/'))
                         .filter(n -> n.toLowerCase().endsWith(".png")).sorted().toList();
             }
         } catch (IOException e) {

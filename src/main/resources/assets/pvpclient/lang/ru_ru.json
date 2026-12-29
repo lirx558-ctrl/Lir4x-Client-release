@@ -1,7 +1,8 @@
 {
-  "key.pvpclient.menu": "Lir Utilits menu",
+  "key.pvpclient.menu": "Lir Client Utilities menu",
+  "key.pvpclient.swap": "Свап предмета",
   "key.pvpclient.zoom": "Zoom",
   "key.pvpclient.freelook": "Freelook",
-  "key.category.pvpclient.main": "Lir Utilits Client",
+  "key.category.pvpclient.main": "Lir Client Utilities",
   "key.pvpclient.share": "Отправить запасы тиммейтам"
 }

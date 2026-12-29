@@ -5,4 +5,4 @@ pluginManagement {
         gradlePluginPortal()
     }
 }
-rootProject.name = 'pvpclient'
+rootProject.name = 'lir-client-utilities'

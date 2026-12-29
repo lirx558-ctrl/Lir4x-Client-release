@@ -72,6 +72,11 @@ public class Config {
     public int crosshairSize = 4;
     public int crosshairGap = 2;
 
+    public Map<String, Float> hudStretchX = new LinkedHashMap<>(), hudStretchY = new LinkedHashMap<>();
+    public int attackBarAlpha = 100;
+    public String savedIndicator, swapItem = "";
+    public int maceStyle = 0;
+
     public static boolean on(Module m) {
         return INSTANCE.enabled.getOrDefault(m.name(), m.byDefault);
     }

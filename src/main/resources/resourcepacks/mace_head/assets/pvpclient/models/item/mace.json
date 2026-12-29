@@ -1,0 +1,1 @@
+{"parent": "minecraft:item/handheld_mace", "textures": {"layer0": "pvpclient:item/mace_handle", "layer1": "pvpclient:item/mace_head"}}
